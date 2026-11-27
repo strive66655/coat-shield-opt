@@ -150,7 +150,7 @@ def main():
     parser.add_argument(
         "--config",
         type=str,
-        default="configs/config.yaml",
+        default="configs/config_electron.yaml",
         help="Path to config yaml.",
     )
     args = parser.parse_args()
@@ -191,7 +191,7 @@ def main():
             random_state=cfg["experiment"]["random_state"],
         )
 
-        print(f"\n====== Train ResidualMLP: {model_name} ======")
+        print(f"Training: {model_name}")
         _, y_pred, save_obj = train_residual_mlp_task(
             cfg=cfg,
             X_train=X_train,
@@ -258,9 +258,14 @@ def main():
     with open(os.path.join(exp_dir, "dataset_meta.json"), "w", encoding="utf-8") as f:
         json.dump(meta, f, ensure_ascii=False, indent=4)
 
-    print("\n====== Training complete ======")
-    print(metrics_df)
-    print("\nOutput directory:", exp_dir)
+    print("Done.")
+    for row in metrics_df.itertuples(index=False):
+        print(
+            f"{row.model}/{row.target}: "
+            f"MAE={row.MAE:.6f}, R2={row.R2:.6f}, "
+            f"epochs={row.epochs_run}"
+        )
+    print("Output:", exp_dir)
 
 
 if __name__ == "__main__":

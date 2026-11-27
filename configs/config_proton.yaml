@@ -1,16 +1,15 @@
 experiment:
-  name: al300_zno200_0602_mlp
+  name: surrogate_mlp_proton_spectrum
   output_root: experiments
   random_state: 42
   test_size: 0.2
 
 data:
-  file_path: data/cleaned/AL300_ZnO200_0602_cleaned.csv
+  file_path: data/proton_spectrum.csv
   file_type: csv
 
 features:
   input_cols:
-    # - Al_thickness_um
     - B4C_thickness_um
     - W_thickness_um
     - ZnO_thickness_um
@@ -18,9 +17,6 @@ features:
 target:
   type: spectrum_models
   model_tasks:
-    # - model_name: electron_spectrum
-    #   output_cols:
-    #     - electron_spectrum
     - model_name: proton_spectrum
       output_cols:
         - proton_spectrum

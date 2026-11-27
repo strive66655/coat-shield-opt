@@ -1,289 +1,225 @@
 # coat-shield-opt
 
-涂层屏蔽方案代理建模与 NSGA-II 多目标优化项目。
+涂层屏蔽方案代理模型训练与 NSGA-II 多目标优化项目。
 
-项目使用已有仿真/实验数据训练代理模型，预测不同涂层组合在 `1Mev`、`5Mev`、`10Mev` 三个能量点上的屏蔽提升率，并用 NSGA-II 搜索候选方案。
+当前流程：
+
+```text
+data.xlsx
+-> data/electron_spectrum.csv, data/proton_spectrum.csv
+-> 训练 ResidualMLP 代理模型
+-> 使用 NSGA-II 搜索 B4C/W 涂层厚度方案
+```
 
 ## 项目结构
 
 ```text
-coat-shield-opt/
-  configs/
-    config.yaml                         # 训练配置
-  data/
-    processed/e_clean.csv               # 清洗后的原始数据
-  src/
-    train/train.py                      # 训练入口
-    optimize_nsga2.py                   # 原始 NSGA-II 优化入口
-    test.py                             # 按 ZnO + 能量点分组优化入口
-    models/                             # 模型定义
-    utils/                              # 数据、指标、配置工具
-  experiments/
-    exp_baseline_e/                     # 已训练代理模型与评估结果
-    exp_nsga2_resmlp/                   # 原始整体 NSGA-II 优化结果
-    exp_nsga2_by_zno/                   # 固定 ZnO 分组优化结果
-```
+configs/
+  config_electron.yaml        # 电子能谱代理模型训练配置
+  config_proton.yaml          # 质子能谱代理模型训练配置
 
-## 环境
+data/
+  electron_spectrum.csv       # 电子能谱训练数据
+  proton_spectrum.csv         # 质子能谱训练数据
 
-当前项目建议使用 conda 环境 `ML`：
-
-```powershell
-conda activate ML
-```
-
-或者不激活环境，直接用：
-
-```powershell
-conda run -n ML python ...
-```
-
-需要的主要依赖：
-
-```text
-pandas
-numpy
-PyYAML
-scikit-learn
-matplotlib
-joblib
-torch
-xgboost
-pymoo
-```
-
-如果缺少 `pymoo`，安装：
-
-```powershell
-conda run -n ML pip install pymoo
+src/
+  train/train.py              # 代理模型训练入口
+  nsga2_optimize.py           # NSGA-II 优化入口
+  models/residual_model.py    # ResidualMLP 模型
+  utils/core.py               # NSGA-II 优化核心逻辑
 ```
 
 ## 训练代理模型
 
-训练配置在 [configs/config.yaml](configs/config.yaml)。
-
-默认训练 ResidualMLP：
+训练电子模型：
 
 ```powershell
-conda run -n ML python src\train\train.py --config configs\config.yaml
+conda run -n ML python src\train\train.py --config configs\config_electron.yaml
 ```
 
-训练完成后，主要输出在：
+训练质子模型：
 
-```text
-experiments/exp_baseline_e/
-  models/ResidualMLP_improvement_surrogate.pth
-  surrogate_metrics.csv
-  used_dataset.csv
-  plots/
+```powershell
+conda run -n ML python src\train\train.py --config configs\config_proton.yaml
 ```
 
-当前训练数据中，输入特征为：
+训练输出：
 
 ```text
-Al_thickness_um
+experiments/surrogate_mlp_electron_spectrum/
+experiments/surrogate_mlp_proton_spectrum/
+```
+
+主要文件：
+
+```text
+models/*_improvement_surrogate.pth   # 训练好的代理模型
+surrogate_metrics.csv                # MAE、R2 等指标
+used_dataset.csv                     # 实际用于训练的数据
+plots/                               # 预测图和 loss 曲线
+```
+
+## NSGA-II 多目标优化
+
+推荐同时优化电子和质子模型：
+
+```powershell
+conda run -n ML python src\nsga2_optimize.py --run_suite --optimization_case both
+```
+
+快速测试：
+
+```powershell
+conda run -n ML python src\nsga2_optimize.py --run_suite --zno_values "50" --pop_size 10 --n_gen 2 --output_dir experiments\_smoke_nsga2_spectrum_suite
+```
+
+正式运行示例：
+
+```powershell
+conda run -n ML python src\nsga2_optimize.py `
+  --run_suite `
+  --optimization_case both `
+  --zno_values "50,100,150,200" `
+  --pop_size 100 `
+  --n_gen 200 `
+  --output_dir experiments\nsga2_spectrum_optimization
+```
+
+默认输出目录：
+
+```text
+experiments/nsga2_spectrum_optimization/
+  electron_spectrum/
+    constrained_best/
+    min_cost_at_50pct/
+  proton_spectrum/
+    constrained_best/
+    min_cost_at_50pct/
+```
+
+## 优化思路
+
+当前优化时固定：
+
+```text
+Al = 300 um
+ZnO = 指定值，例如 50/100/150/200 um
+```
+
+NSGA-II 搜索：
+
+```text
 B4C_thickness_um
 W_thickness_um
-ZnO_thickness_um
 ```
 
-预测目标为：
+三个优化目标：
 
 ```text
-improvement_1Mev
-improvement_5Mev
-improvement_10Mev
+1. 最小化 total_areal_density_g_cm2
+2. 最小化 coating_thickness_um
+3. 最大化 selected_energy_improvement
 ```
 
-## 原始整体 NSGA-II 优化
-
-脚本：
+代码中 NSGA-II 默认做最小化，所以第三项实际写成：
 
 ```text
-src/optimize_nsga2.py
+-selected_energy_improvement
 ```
 
-运行：
+这里没有加权求和。优化阶段输出的是 Pareto 候选解，后续推荐方案只是按工程偏好排序。
 
-```powershell
-conda run -n ML python src\optimize_nsga2.py
-```
+## 两种优化模式
 
-默认输出：
+### constrained_best
+
+含义：在硬约束内，优先找屏蔽提升更高的方案。
+
+硬约束：
 
 ```text
-experiments/exp_nsga2_resmlp/
-  nsga2_pareto_candidates.csv
-  nsga2_feasible_candidates.csv
+coating_thickness_um <= 500
+coating_mass_increase_ratio <= 0.15
 ```
 
-该脚本把 `B4C`、`W`、`ZnO` 同时作为优化变量，目标为：
+排序方式：
 
 ```text
-1. 最大化三个能量点中的最小提升率
-2. 最小化新增涂层厚度 B4C + W + ZnO
+1. is_feasible 为 True
+2. selected_energy_improvement 越高越好
+3. total_areal_density_g_cm2 越低越好
+4. coating_thickness_um 越低越好
 ```
 
-## 按 ZnO 和能量点分组优化
+### min_cost_at_50pct
 
-脚本：
+含义：先满足提升率不低于 50%，再优先找更轻、更薄的方案。
+
+约束：
 
 ```text
-src/test.py
+selected_energy_improvement >= 0.5
 ```
 
-这个脚本会对每个固定 `ZnO` 分组，以及每个指定能量点，分别做 NSGA-II 多目标优化。
-
-每个分组的目标为：
+排序方式：
 
 ```text
-1. 最大化当前能量点的预测提升率
-2. 最小化新增涂层厚度 B4C + W + ZnO
+1. is_feasible 为 True
+2. total_areal_density_g_cm2 越低越好
+3. coating_thickness_um 越低越好
+4. selected_energy_improvement 越高越好
 ```
-
-默认使用训练数据范围限制搜索空间，避免代理模型在远离训练数据的区域严重外推。默认训练域文件为：
-
-```text
-experiments/exp_baseline_e/used_dataset.csv
-```
-
-当前训练域范围大致为：
-
-```text
-ZnO=50 um   -> B4C: 1-436 um, W: 1.7-58.3 um
-ZnO=100 um  -> B4C: 1-320 um, W: 2.3-43.8 um
-ZnO=150 um  -> B4C: 1-204 um, W: 2.9-29.3 um
-ZnO=200 um  -> B4C: 1-88 um,  W: 3.5-14.8 um
-```
-
-正式运行：
-
-```powershell
-conda run -n ML python src\test.py --zno_values "50,100,150,200" --energy_points "1,5,10" --pop_size 100 --n_gen 200
-```
-
-默认输出：
-
-```text
-experiments/exp_nsga2_by_zno_energy/
-  all_zno_energy_pareto_candidates.csv
-  all_zno_energy_feasible_candidates.csv
-  recommended_candidate_by_group.csv
-  ZnO_50um/
-    energy_1Mev/
-      nsga2_pareto_candidates.csv
-      nsga2_feasible_candidates.csv
-    energy_5Mev/
-    energy_10Mev/
-  ZnO_100um/
-  ZnO_150um/
-  ZnO_200um/
-```
-
-其中：
-
-```text
-all_zno_energy_pareto_candidates.csv
-```
-
-保存所有 ZnO/能量点分组的 Pareto 候选解。
-
-```text
-all_zno_energy_feasible_candidates.csv
-```
-
-保存满足约束的可行解。
-
-```text
-recommended_candidate_by_group.csv
-```
-
-每个 `ZnO + energy_target` 分组各选出一个推荐方案，便于快速比较。
 
 ## 常用参数
 
-```powershell
-conda run -n ML python src\test.py `
-  --zno_values "50,100,150,200" `
-  --energy_points "1,5,10" `
-  --pop_size 100 `
-  --n_gen 200 `
-  --min_required_improvement 0.5 `
-  --max_coating_thickness_um 500 `
-  --domain_margin_um 0
-```
-
-参数说明：
-
 ```text
---zno_values
-  固定 ZnO 分组，例如 "50,100,150,200"。
+--run_suite
+  同时运行 electron_spectrum 和 proton_spectrum 两个模型。
 
---energy_points
-  分别优化的能量点，例如 "1,5,10"。
+--optimization_case
+  constrained_best、min_cost_at_50pct 或 both。
+
+--zno_values
+  固定 ZnO 厚度列表，例如 "50,100,150,200"。
 
 --pop_size
-  NSGA-II 种群大小。
+  NSGA-II 种群大小，默认 100。
 
 --n_gen
-  NSGA-II 迭代代数。
-
---min_required_improvement
-  当前能量点的最低提升率约束。
+  NSGA-II 迭代代数，默认 200。
 
 --max_coating_thickness_um
-  B4C + W + ZnO 的厚度上限。
+  涂层总厚度上限，默认 500。
 
---training_domain_path
-  用于限制搜索范围的训练数据文件。
+--max_coating_mass_increase_ratio
+  相对基准结构的最大增重比例，默认 0.15。
 
---domain_margin_um
-  在训练数据范围外额外放宽的厚度边界，默认 0。
+--target_improvement
+  min_cost_at_50pct 模式下的最低提升率，默认 0.5。
+
+--save_all_candidates
+  保存完整 Pareto 候选和可行候选 CSV。
 ```
 
-快速测试一组：
+## 增重比例
 
-```powershell
-conda run -n ML python src\test.py --zno_values "50" --energy_points "1" --pop_size 10 --n_gen 2 --output_dir experiments\_smoke_nsga2_by_zno_energy
-```
-
-## 结果字段说明
-
-优化结果 CSV 中常见字段：
+`coating_mass_increase_ratio` 的计算方式：
 
 ```text
-energy_target
-  当前优化的能量点，例如 1Mev、5Mev、10Mev。
+base = Al(300 um) + ZnO(100 um) 的基准面密度
+total = 当前 Al + B4C + W + ZnO 的总面密度
 
-Al_thickness_um
-B4C_thickness_um
-W_thickness_um
-ZnO_thickness_um
-  涂层厚度方案。
-
-coating_thickness_um
-  B4C + W + ZnO。
-
-pred_improvement_1Mev
-pred_improvement_5Mev
-pred_improvement_10Mev
-  代理模型预测的三个能量点提升率。
-
-selected_energy_improvement
-  当前 energy_target 对应的提升率。
-
-pred_min_improvement
-  三个能量点中的最小预测提升率。
-
-pred_mean_improvement
-  三个能量点预测提升率均值。
-
-is_feasible
-  是否满足厚度约束和当前能量点提升率约束。
+coating_mass_increase_ratio = (total - base) / base
 ```
 
-## 注意事项
+因此：
 
-代理模型只能可靠地用于接近训练数据分布的区域。不要把明显超过训练数据范围的优化结果直接当作物理最优方案。
+```text
+coating_mass_increase_ratio <= 0.15
+```
 
-如果把 `B4C` 或 `W` 的搜索范围放到远超训练数据，例如 `W=400+ um`，模型可能给出很高但不可信的预测值。正式推荐方案应优先查看 `recommended_candidate_by_group.csv`，并用真实仿真或实验复核。
+表示当前方案总面密度相对基准结构增重不超过 15%。
+
+## 注意
+
+代理模型只在接近训练数据分布的区域内更可靠。NSGA-II 输出的是候选方案，正式推荐前应结合仿真或实验复核。

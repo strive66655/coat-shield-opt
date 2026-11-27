@@ -16,9 +16,6 @@ def load_data(cfg: dict) -> pd.DataFrame:
         if df[col].dtype == object:
             df[col] = df[col].astype(str).str.strip()
 
-    print("\n====== 原始数据列名 ======")
-    print(df.columns.tolist())
-
     return df
 
 
@@ -57,22 +54,9 @@ def build_dataset(df: pd.DataFrame, cfg: dict):
     X = data[input_cols].values
     y = data[output_cols].values
 
-    print("\n====== 数据集信息 ======")
-    print("X shape:", X.shape)
-    print("y shape:", y.shape)
-    print("输入列：", input_cols)
-    print("输出列：", output_cols)
-
-    print("\n====== 目标值范围 ======")
+    target_ranges = []
     for i, col in enumerate(output_cols):
-        print(
-            f"{col}: min={y[:, i].min():.6f}, "
-            f"max={y[:, i].max():.6f}, "
-            f"mean={y[:, i].mean():.6f}"
-        )
-
-    print("\n====== 50% 提升统计 ======")
-    print("所有目标都 >= 0.5 的样本数：", int(data["pass_50_all_energy"].sum()))
-    print("总样本数：", len(data))
+        target_ranges.append(f"{col}: {y[:, i].min():.4f} ~ {y[:, i].max():.4f}")
+    print(f"Dataset: X={X.shape}, y={y.shape}, targets=({'; '.join(target_ranges)})")
 
     return X, y, input_cols, output_cols, data
